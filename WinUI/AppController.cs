@@ -643,6 +643,14 @@ namespace DnsPilot
         // 1.x (WinForms) sürümünün görev adı; ilk açılışta yeni ada taşınır.
         const string LegacyTaskName = "DnsDegistirici";
 
+        // Store sürümü: MSIX kaldırılırken uygulama kodu çalışmaz, görevi silecek bir kanca yoktur. Görev bu yüzden
+        // süreli kurulur (tetikleyicinin bitiş tarihi + "süresi dolunca sil") ve her açılışta uzatılır. Uygulama
+        // kaldırılınca uzatan kalmaz; görev en geç bu süre sonunda Windows tarafından silinir.
+        const int LifetimeDays = 14;
+        // Kullanıcı "Windows ile başlat"ı açtı. Uzun süre oturum açılmazsa görevin süresi dolabilir; bu anahtar
+        // sayesinde bir sonraki açılışta yeniden kurulur. Paket kaldırılınca ayar dosyası da silinir.
+        const string WantKey = "baslangic.gorev";
+
         public static bool IsEnabled()
         {
             return DnsManager.Run("schtasks.exe", "/query /tn " + TaskArg, null) == 0;
@@ -660,10 +668,34 @@ namespace DnsPilot
                     if (Enable() == null) DnsManager.Run("schtasks.exe", "/delete /tn " + LegacyTaskName + " /f", null);
                     return;
                 }
-                if (!IsEnabled()) return;
+                if (!IsEnabled())
+                {
+                    if (Settings.Packaged && Settings.Get(WantKey, "0") == "1")
+                    {
+                        Diag.Log("süresi dolan başlangıç görevi yeniden oluşturuldu");
+                        Enable();
+                    }
+                    return;
+                }
                 string text = ProcessRunner.Run("schtasks.exe", "/query /tn " + TaskArg + " /xml").Output;
                 if (text.IndexOf(SecurityElement.Escape(LaunchPath()), StringComparison.OrdinalIgnoreCase) >= 0 &&
-                    text.IndexOf("--tray", StringComparison.OrdinalIgnoreCase) >= 0) return;
+                    text.IndexOf("--tray", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    // 3.0.0 ve öncesi görevi öncelik 7 ile kuruyordu: süreç düşük CPU, düşük G/Ç ve bellek önceliği 2 ile
+                    // başlıyordu. Bellek baskısında (oyun + yayın) Windows önce bu sürecin sayfalarını atıyor, geri yüklerken
+                    // de düşük G/Ç önceliğiyle bekletiyordu; yerel DNS ve aktarılan bağlantılar dakikalarca yanıtsız kalıyordu.
+                    if (text.IndexOf("<Priority>7</Priority>", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        Diag.Log("başlangıç görevi normal öncelikle yeniden oluşturuldu");
+                        Enable();
+                    }
+                    else if (Settings.Packaged && NeedsExtension(text))
+                    {
+                        string error = Enable();
+                        Diag.Log("başlangıç görevinin süresi uzatıldı" + (error != null ? " · " + error.Trim() : ""));
+                    }
+                    return;
+                }
 
                 // Görev başka bir exe'yi gösteriyor. Yalnızca o exe artık yoksa (taşınmış, silinmiş, eski sürüm) bu kopyaya
                 // yönlendirilir. Var olan başka bir kurulumun görevi ele geçirilmez: önceden ikinci bir kopyayı (geliştirme,
@@ -679,7 +711,18 @@ namespace DnsPilot
                 Diag.Log("başlangıç görevi bu kopyaya yönlendirildi (önceki hedef: " + (target ?? "?") + ")");
                 Enable();
             }
-            catch (Exception) { }
+            catch (Exception ex) { Diag.Error("başlangıç görevi onarımı", ex); }
+        }
+
+        // Bitiş tarihi yoksa (3.0.0 ve öncesinin süresiz görevi) ya da en az bir gün önce uzatıldıysa yeniden kurulur.
+        static bool NeedsExtension(string xml)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(xml, "<EndBoundary>(.*?)</EndBoundary>");
+            DateTime end;
+            if (!m.Success || !DateTime.TryParse(m.Groups[1].Value.Trim(), System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.AssumeLocal, out end))
+                return true;
+            return end < DateTime.Now.AddDays(LifetimeDays - 1);
         }
 
         static string LaunchPath()
@@ -693,17 +736,23 @@ namespace DnsPilot
         {
             string user = SecurityElement.Escape(WindowsIdentity.GetCurrent().Name);
             string exe = SecurityElement.Escape(LaunchPath());
+            var now = DateTime.Now;
+            string bounds = Settings.Packaged
+                ? "<StartBoundary>" + now.ToString("s") + "</StartBoundary><EndBoundary>" + now.AddDays(LifetimeDays).ToString("s") + "</EndBoundary>"
+                : "";
+            string expire = Settings.Packaged ? "<DeleteExpiredTaskAfter>PT0S</DeleteExpiredTaskAfter>" : "";
             string xml =
 @"<?xml version=""1.0"" encoding=""UTF-16""?>
 <Task version=""1.2"" xmlns=""http://schemas.microsoft.com/windows/2004/02/mit/task"">
-  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>" + user + @"</UserId></LogonTrigger></Triggers>
+  <Triggers><LogonTrigger>" + bounds + @"<Enabled>true</Enabled><UserId>" + user + @"</UserId></LogonTrigger></Triggers>
   <Principals><Principal id=""Author""><UserId>" + user + @"</UserId><LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
   <Settings>
     <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
     <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    " + expire + @"
     <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
-    <Priority>7</Priority>
+    <Priority>4</Priority>
   </Settings>
   <Actions Context=""Author""><Exec><Command>" + exe + @"</Command><Arguments>--tray</Arguments></Exec></Actions>
 </Task>";
@@ -712,6 +761,7 @@ namespace DnsPilot
             var log = new StringBuilder();
             DnsManager.Run("schtasks.exe", "/create /tn " + TaskArg + " /xml \"" + file + "\" /f", log);
             File.Delete(file);
+            if (log.Length == 0 && Settings.Packaged) Settings.Set(WantKey, "1");
             return log.Length == 0 ? null : log.ToString();
         }
 
@@ -719,6 +769,7 @@ namespace DnsPilot
         {
             var log = new StringBuilder();
             DnsManager.Run("schtasks.exe", "/delete /tn " + TaskArg + " /f", log);
+            if (Settings.Packaged) Settings.Set(WantKey, null);
             return log.Length == 0 ? null : log.ToString();
         }
     }

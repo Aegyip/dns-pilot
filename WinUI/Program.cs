@@ -44,6 +44,7 @@ namespace DnsPilot
                 }
 
                 StartInTray = args.Any(a => string.Equals(a, "--tray", StringComparison.OrdinalIgnoreCase));
+                NormalizePriority();
                 WinRT.ComWrappersSupport.InitializeComWrappers();
                 Application.Start(p =>
                 {
@@ -54,6 +55,27 @@ namespace DnsPilot
             }
             return 0;
         }
+
+        // Görev Zamanlayıcı'dan başlayan süreç görevin önceliğini alır (eski görevlerde 7: düşük CPU, düşük G/Ç, bellek
+        // önceliği 2). Yerel DNS ve bağlantı aktarıcısı Discord trafiğinin yolunda olduğundan süreç her zaman normal
+        // öncelikle çalışır; görev henüz güncellenmemiş olsa da.
+        static void NormalizePriority()
+        {
+            try { System.Diagnostics.Process.GetCurrentProcess().PriorityClass = System.Diagnostics.ProcessPriorityClass.Normal; }
+            catch (Exception ex) { DnsDegistirici.Diag.Log("süreç önceliği ayarlanamadı: " + ex.Message); }
+            try
+            {
+                uint memPriority = 5; // MEMORY_PRIORITY_NORMAL
+                SetProcessInformation(GetCurrentProcess(), 0 /* ProcessMemoryPriority */, ref memPriority, sizeof(uint));
+                int ioPriority = 2; // IoPriorityNormal
+                NtSetInformationProcess(GetCurrentProcess(), 33 /* ProcessIoPriority */, ref ioPriority, sizeof(int));
+            }
+            catch (Exception ex) { DnsDegistirici.Diag.Log("bellek/G/Ç önceliği ayarlanamadı: " + ex.Message); }
+        }
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool SetProcessInformation(IntPtr h, int cls, ref uint info, int size);
+        [System.Runtime.InteropServices.DllImport("ntdll.dll")] static extern int NtSetInformationProcess(IntPtr h, int cls, ref int info, int size);
 
         // 2.x'te Zapret'in kaydettiği önceki DNS varsa ona, yoksa DNS bu uygulamanın bir profilindeyse otomatik (DHCP) ayara döner.
         // Kullanıcının kendi girdiği, profillerde olmayan bir DNS'e dokunulmaz.

@@ -904,7 +904,7 @@ namespace DnsDegistirici
         static void Ps(string script)
         {
             ProcessRunner.Run(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
-                "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" + script.Replace("\"", "\\\"") + "\"", 30000, true);
+                "-NoProfile -NonInteractive -Command \"" + script.Replace("\"", "\\\"") + "\"", 30000, true);
         }
     }
 }

@@ -63,9 +63,11 @@ namespace DnsDegistirici
                 var dnsTcp = Listen(53); _ = AcceptLoop(dnsTcp, DnsTcp, cts.Token);
                 // Discord ses sunucuları WebSocket'i 2083 gibi Cloudflare HTTPS portlarından açar
                 // (wss://x.discord.media:2083); hangi porta gelindiyse hedefe de o porttan bağlanılır.
-                // 443 ve 80 zorunlu, diğerleri açılamazsa atlanır.
+                // 443 zorunlu, diğerleri açılamazsa atlanır.
                 foreach (int p in TlsPorts) { int port = p; opening = "TCP " + port; ListenOptional(port, port == 443, (s, c) => HandleTls(s, port, c)); }
-                foreach (int p in HttpPorts) { int port = p; opening = "TCP " + port; ListenOptional(port, port == 80, (s, c) => HandleHttp(s, port, c)); }
+                // 80 de isteğe bağlı: Discord yalnızca HTTPS kullanır. Bazı bilgisayarlarda 80'i Windows'un HTTP.sys'i
+                // (IIS ve benzeri hizmetler) tüm adreslerde tutar; o zaman erişimin hiç açılamaması gereksiz olurdu.
+                foreach (int p in HttpPorts) { int port = p; opening = "TCP " + port; ListenOptional(port, false, (s, c) => HandleHttp(s, port, c)); }
                 // Discord güncelleyicisi için yerel aktarıcı (bkz. HandleUpdateRelay). Açılamazsa güncelleme yine fail-open ile atlanır.
                 ListenOptional(UpdateRelayPort, false, HandleUpdateRelay);
             }

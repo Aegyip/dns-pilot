@@ -65,6 +65,7 @@ namespace DnsDegistirici
             sb.Append(Safe(AdapterReport));
             sb.Append(Wait(avTask, "Antivirüs: okunamadı\r\n"));
             sb.Append(Safe(DpiToolsReport));
+            sb.Append(Safe(PortReport));
             sb.Append(Safe(BrowserDohReport));
             sb.AppendLine();
 
@@ -448,6 +449,51 @@ namespace DnsDegistirici
             }
             return "Diğer DPI araçları: " + (found.Count > 0 ? "⚠ " + string.Join(", ", found) : "çalışmıyor") +
                    " · sürücü hizmeti: " + (drivers.Count > 0 ? string.Join(", ", drivers.Distinct(StringComparer.OrdinalIgnoreCase)) : "yok") + "\r\n";
+        }
+
+        // Yerel aktarıcının ihtiyaç duyduğu portları (127.88.0.1 üzerinde 53, 80, 443) tutan ya da engelleyen bir şey var mı:
+        // tüm adresleri dinleyen başka bir DNS/web sunucusu (Hyper-V/ICS paylaşımı, Docker, yerel web sunucuları) ya da
+        // Windows'un ayırdığı port aralıkları. Erişim çalışırken bizim süreç de listede görünür; bu beklenen durumdur.
+        static string PortReport()
+        {
+            var sb = new StringBuilder();
+            int[] ports = { 53, 80, 443 };
+            var r = ProcessRunner.Run("netstat.exe", "-ano", 10000, true);
+            var hits = new List<string>();
+            foreach (var raw in r.Output.Split('\n'))
+            {
+                var f = Regex.Split(raw.Trim(), @"\s+");
+                if (f.Length < 4 || (f[0] != "TCP" && f[0] != "UDP")) continue;
+                bool tcp = f[0] == "TCP";
+                // Durum sözcüğü Windows diline göre değişir; dinleyen TCP soketinin uzak adresi her zaman 0.0.0.0:0 ya da [::]:0'dır.
+                if (tcp && (f.Length < 5 || (f[2] != "0.0.0.0:0" && f[2] != "[::]:0"))) continue;
+                string local = f[1];
+                int colon = local.LastIndexOf(':');
+                if (colon < 0 || !int.TryParse(local.Substring(colon + 1), out int port) || !ports.Contains(port)) continue;
+                string addr = local.Substring(0, colon).Trim('[', ']');
+                // Yalnızca bizimle çakışabilecek bağlar: tüm adresler ya da 127.88.0.1.
+                if (addr != "0.0.0.0" && addr != "::" && addr != Bypass.ListenIp.ToString()) continue;
+                int.TryParse(f[f.Length - 1], out int pid);
+                string name = "?";
+                try { using (var p = Process.GetProcessById(pid)) name = p.ProcessName; } catch (Exception) { }
+                if (pid == Environment.ProcessId) name += " (bu uygulama)";
+                hits.Add(f[0] + " " + local + " → " + name + " (" + pid + ")");
+            }
+            sb.AppendLine("Port 53/80/443 dinleyenler: " + (hits.Count > 0 ? string.Join(" · ", hits.Distinct()) : "yok"));
+
+            var reserved = new List<string>();
+            foreach (var proto in new[] { "tcp", "udp" })
+            {
+                var x = ProcessRunner.Run(Path.Combine(Environment.SystemDirectory, "netsh.exe"), "int ipv4 show excludedportrange protocol=" + proto, 8000, true);
+                foreach (Match m in Regex.Matches(x.Output, @"^\s*(\d+)\s+(\d+)", RegexOptions.Multiline))
+                {
+                    int a = int.Parse(m.Groups[1].Value), b = int.Parse(m.Groups[2].Value);
+                    foreach (int p in ports.Concat(new[] { Bypass.UpdateRelayPort }))
+                        if (p >= a && p <= b) reserved.Add(proto.ToUpperInvariant() + " " + p + " (" + a + "-" + b + ")");
+                }
+            }
+            if (reserved.Count > 0) sb.AppendLine("⚠ Windows'un ayırdığı port aralığında: " + string.Join(", ", reserved));
+            return sb.ToString();
         }
 
         // Chromium tabanlı tarayıcıların "Güvenli DNS" ayarı (Local State → dns_over_https). Kapalıyken Chromium düz UDP ile sorar.

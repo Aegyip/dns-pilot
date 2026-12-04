@@ -53,24 +53,27 @@ namespace DnsDegistirici
             suffixes = new HashSet<string>(CleanHosts(Hosts()), StringComparer.OrdinalIgnoreCase);
             if (suffixes.Count == 0) return "Site listesi boş.";
             cts = new CancellationTokenSource();
+            string opening = "UDP 53"; // hata mesajında hangi portun açılamadığı görünsün
             try
             {
                 var udp = new UdpClient(new IPEndPoint(ListenIp, 53));
                 sockets.Add(udp);
                 _ = DnsUdpLoop(udp, cts.Token);
+                opening = "TCP 53";
                 var dnsTcp = Listen(53); _ = AcceptLoop(dnsTcp, DnsTcp, cts.Token);
                 // Discord ses sunucuları WebSocket'i 2083 gibi Cloudflare HTTPS portlarından açar
                 // (wss://x.discord.media:2083); hangi porta gelindiyse hedefe de o porttan bağlanılır.
                 // 443 ve 80 zorunlu, diğerleri açılamazsa atlanır.
-                foreach (int p in TlsPorts) { int port = p; ListenOptional(port, port == 443, (s, c) => HandleTls(s, port, c)); }
-                foreach (int p in HttpPorts) { int port = p; ListenOptional(port, port == 80, (s, c) => HandleHttp(s, port, c)); }
+                foreach (int p in TlsPorts) { int port = p; opening = "TCP " + port; ListenOptional(port, port == 443, (s, c) => HandleTls(s, port, c)); }
+                foreach (int p in HttpPorts) { int port = p; opening = "TCP " + port; ListenOptional(port, port == 80, (s, c) => HandleHttp(s, port, c)); }
                 // Discord güncelleyicisi için yerel aktarıcı (bkz. HandleUpdateRelay). Açılamazsa güncelleme yine fail-open ile atlanır.
                 ListenOptional(UpdateRelayPort, false, HandleUpdateRelay);
             }
             catch (Exception ex)
             {
                 StopSockets();
-                return "Yerel dinleyici açılamadı (" + ListenIp + "): " + ex.Message;
+                return "Yerel dinleyici açılamadı (" + ListenIp + ", " + opening + "): " + ex.Message +
+                       " · Portu kullanan program Sistem → Tanılama bilgilerini kopyala çıktısında görünür.";
             }
 
             if (ManageNrpt)

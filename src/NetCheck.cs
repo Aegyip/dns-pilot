@@ -50,10 +50,10 @@ namespace DnsDegistirici
             sb.AppendLine("--- bağlantı testleri");
             sb.AppendLine("(sistem = Windows'un verdiği adres; düz = 1.1.1.1'e şifresiz UDP; doh = şifreli DNS; " +
                           "tls uyg. = uygulamaların izlediği yol; tls doğ. = gerçek adrese doğrudan, bölmeden)");
-            if (bypass != null)
+            foreach (var t in hostTasks) sb.Append(Wait(t, "zaman aşımı"));
+            if (bypass != null) // testlerden sonra: sayaçlar testlerin kendi bağlantılarını da içerir
                 sb.AppendLine("Erişim: " + (bypass.Running ? "çalışıyor" : "kapalı") + " · bağlantı " + bypass.Connections +
                               " · etkin " + bypass.Active + " · DNS yanıtı " + bypass.DnsAnswers);
-            foreach (var t in hostTasks) sb.Append(Wait(t, "zaman aşımı"));
             sb.Append(Wait(controlTask, ControlHost + ": zaman aşımı\r\n"));
             sb.AppendLine(Wait(clockTask, "Saat: denetlenemedi"));
             sb.AppendLine();

@@ -570,6 +570,8 @@ namespace DnsPilot
 
         // Hata bildirimine eklenmek üzere: sürüm, ağ ve DNS durumu, ayarlar, son kayıt satırları. Kişisel veri içermez
         // (kullanıcı adı ve klasör yolları temizlenir); kullanıcı yapıştırmadan önce görebilir.
+        public static readonly string DiagnosticsFile = Path.Combine(Path.GetTempPath(), "DnsPilot-tanilama.txt");
+
         public Task<string> DiagnosticsText()
         {
             return Task.Run(() =>
@@ -611,9 +613,15 @@ namespace DnsPilot
                     if (t.Length > 0 && t.IndexOf(':') > 0) sb.AppendLine(t);
                 }
                 sb.AppendLine();
+                try { sb.Append(NetCheck.Run(Bypass)); }
+                catch (Exception ex) { sb.AppendLine("bağlantı testleri çalışmadı: " + ex.GetBaseException().Message); }
+                sb.AppendLine();
                 sb.AppendLine("--- son kayıtlar");
                 sb.Append(Diag.Recent(150));
-                return Scrub(sb.ToString());
+                string text = Scrub(sb.ToString());
+                // Pano boyut sınırına takılırsa ya da yapıştırılamazsa diye dosyaya da yazılır.
+                try { File.WriteAllText(DiagnosticsFile, text, new UTF8Encoding(false)); } catch (Exception) { }
+                return text;
             });
         }
 

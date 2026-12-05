@@ -48,6 +48,7 @@
     <Compile Include="..\src\ProcessRunner.cs" Link="Shared\ProcessRunner.cs" />
     <Compile Include="..\src\Bypass.cs" Link="Shared\Bypass.cs" />
     <Compile Include="..\src\DiscordFix.cs" Link="Shared\DiscordFix.cs" />
+    <Compile Include="..\src\NetCheck.cs" Link="Shared\NetCheck.cs" />
   </ItemGroup>
 
   <ItemGroup>

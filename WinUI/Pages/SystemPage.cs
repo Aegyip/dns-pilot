@@ -14,14 +14,15 @@ namespace DnsPilot.Pages
         {
             try
             {
-                copied = "Hazırlanıyor…";
+                copied = "Bağlantı testleri çalışıyor (10-15 sn)…";
                 Rebuild();
                 string text = await App.DiagnosticsText();
                 var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
                 data.SetText(text);
                 Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
                 Windows.ApplicationModel.DataTransfer.Clipboard.Flush();
-                copied = "Panoya kopyalandı. Hata bildiriminin \"Ek bilgi\" alanına yapıştırabilirsiniz (Ctrl+V).";
+                copied = "Panoya kopyalandı. Hata bildiriminin \"Ek bilgi\" alanına yapıştırabilirsiniz (Ctrl+V). Dosya olarak da kaydedildi: " +
+                         AppController.DiagnosticsFile;
             }
             catch (System.Exception ex)
             {
@@ -49,7 +50,8 @@ namespace DnsPilot.Pages
                 "GitHub'da hazır doldurulmuş bir hata bildirimi açar. Uygulama sürümü, Windows sürümü ve erişim durumu eklenir; göndermeden önce her şeyi görüp düzenleyebilirsiniz.",
                 Btn("Hata bildir", BugReport.Open, true, true)));
             s.Children.Add(Card("", "Tanılama bilgilerini kopyala",
-                copied ?? "DNS ve erişim durumu, ayarlar ve son işlem kayıtları panoya kopyalanır. Hata bildiriminin \"Ek bilgi\" alanına yapıştırın; " +
+                copied ?? "DNS ve erişim durumu, Discord adreslerine bağlantı testleri (DNS, sertifika, DPI), ağ ortamı, ayarlar ve son işlem kayıtları panoya kopyalanır. " +
+                "Hata bildiriminin \"Ek bilgi\" alanına yapıştırın; " +
                 "kullanıcı adınız ve klasör yollarınız çıkarılır.",
                 Btn("Kopyala", CopyDiagnostics)));
             s.Children.Add(Link("\uE943", "Kaynak kodu", "DNS Pilot açık kaynaklıdır. Kaynak kodu ve sürüm notları GitHub'da.", BugReport.OpenRepo));

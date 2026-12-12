@@ -38,10 +38,14 @@ namespace DnsPilot.Pages
                 "Discord masaüstü uygulamasının güncellemeleri DNS Pilot üzerinden indirilir (Discord'un güncelleme adresi bu bilgisayardaki aktarıcıya yönlendirilir). Aktarıcıya ulaşılamazsa Discord birkaç saniye bekleyip yüklü sürümle açılır. Erişim kapatılınca ayarlar geri alınır.",
                 Toggle(AppController.DiscordCompat, App.SetDiscordCompat)));
 
+            // Store sürümü erişimi kendiliğinden başlatmaz (yönetici izni gerekir); bu seçenek yalnızca klasik kurulumda.
+            if (!Settings.Packaged)
+            {
             Section(s, "Başlangıç");
             s.Children.Add(Card("", "Uygulama açıldığında başlat",
                 "Erişim, uygulama her başlatıldığında otomatik olarak etkinleşir.",
                 Toggle(Settings.Get("zapret.otomatik", "1") == "1", v => Settings.Set("zapret.otomatik", v ? "1" : "0"))));
+            }
 
             Section(s, "Gelişmiş");
             s.Children.Add(Link("", "Site listesini düzenle", "Erişimin uygulanacağı alan adlarını ekleyin veya kaldırın. Değişiklik, erişim yeniden başlatılınca geçerli olur.",

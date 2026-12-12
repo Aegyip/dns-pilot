@@ -279,45 +279,112 @@ namespace DnsPilot
         }
 
         // ---- Yönetici izni ----
-        // Uygulama normalde her açılışta yönetici izni ister. Yine de izinsiz çalışıyorsa (ör. kısayol/uyumluluk ayarı,
-        // standart kullanıcı hesabı) DNS ve erişim işleri anlaşılmaz Windows hatalarıyla düşmek yerine baştan durdurulur
-        // ve sayfalarda "Yönetici olarak yeniden başlat" gösterilir.
+        // Uygulama yönetici izni olmadan açılır (Store paketi kısıtlı "allowElevation" yetkisini kullanmaz; uygulama
+        // kendiliğinden yönetici olmaz). Yönetici izni gereken bir iş (DNS değiştirme, erişimi açma/kapatma) istendiğinde
+        // Windows'un standart UAC penceresi gösterilir; kullanıcı onaylarsa yönetici izinli yeni bir kopya açılır, istenen
+        // işi yapar ve bu kopya kapanır. Kullanıcı "Hayır" derse hiçbir şey değişmez.
 
         public static readonly bool Elevated = Settings.IsElevated;
 
+        // Yönetici izniyle açılan kopyanın yapacağı iş (Program: --islem=...). Biçim: "dns=<profil>", "dns-oto",
+        // "erisim-ac", "erisim-kapat", "baslangic=1|0".
+        public static string Intent;
+
         public const string AccessElevationMessage =
-            "Erişim yönetici izni gerektirir, ancak DNS Pilot yönetici izniyle çalışmıyor. " +
-            "\"Yönetici olarak yeniden başlat\" düğmesini kullanın.";
+            "Erişim yönetici izni gerektirir. Windows izin istediğinde \"Evet\"i seçin.";
 
         const string DnsElevationMessage =
-            "DNS ayarlarını değiştirmek yönetici izni gerektirir, ancak DNS Pilot yönetici izniyle çalışmıyor. " +
-            "\"Yönetici olarak yeniden başlat\" düğmesini kullanın.";
+            "DNS ayarlarını değiştirmek yönetici izni gerektirir. Windows izin istediğinde \"Evet\"i seçin.";
 
-        // Yönetici izniyle yeni bir kopya açar ve bu kopyayı kapatır. İzin isteği reddedilirse hiçbir şey değişmez.
-        public void RestartElevated()
+        const string DeclinedMessage = "Yönetici izni verilmedi; hiçbir ayar değiştirilmedi.";
+
+        const string LeftoverRuleMessage =
+            "Önceki oturumdan kalan bir ad çözümleme kuralı var; listedeki sitelere (Discord) ulaşılamayabilir. " +
+            "Erişimi açın ya da kapatın (Windows yönetici izni ister). Kural, bilgisayar yeniden başlatılınca da silinir.";
+
+        public void RestartElevated() { RequestElevation(null); }
+
+        // Yönetici izni yoksa işi yönetici izinli kopyaya devreder ve true döner; izin varsa false (iş burada yapılır).
+        bool NeedsElevation(string intent)
         {
+            if (Elevated) return false;
+            if (ui != null && ui.HasThreadAccess) RequestElevation(intent);
+            else OnUi(() => RequestElevation(intent));
+            return true;
+        }
+
+        void RequestElevation(string intent)
+        {
+            string args = "--yeniden" + (App.Instance != null && App.Instance.WindowOpen ? "" : " --tray") +
+                          (intent != null ? " --islem=" + Uri.EscapeDataString(intent) : "");
             try
             {
-                var psi = new ProcessStartInfo(Environment.ProcessPath, "--yeniden") { UseShellExecute = true, Verb = "runas" };
-                Process.Start(psi);
+                Process.Start(new ProcessStartInfo(Environment.ProcessPath, args) { UseShellExecute = true, Verb = "runas" });
             }
             catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223) // kullanıcı "Hayır" dedi
             {
+                Diag.Log("yönetici izni verilmedi" + (intent != null ? " (" + intent + ")" : ""));
+                Notify("DNS Pilot", DeclinedMessage, true);
                 return;
             }
-            Diag.Log("yönetici olarak yeniden başlatılıyor");
-            App.Instance.ExitApp();
+            catch (Exception ex)
+            {
+                Diag.Error("yönetici olarak yeniden başlatma", ex);
+                Notify("DNS Pilot", "Yönetici izni istenemedi: " + ex.Message, true);
+                return;
+            }
+            Diag.Log("yönetici olarak yeniden başlatılıyor" + (intent != null ? " (" + intent + ")" : ""));
+            // Çıkış, isteği başlatan tıklama olayı (anahtar, düğme, tepsi menüsü) bittikten sonra yapılır. Olayın içinden
+            // pencereyi kapatıp uygulamadan çıkmak Microsoft.UI.Xaml içinde erişim ihlaliyle çökmeye yol açıyordu.
+            if (ui == null || !ui.TryEnqueue(DispatcherQueuePriority.Low, () =>
+            {
+                try { App.Instance.ExitApp(); } catch (Exception ex) { Diag.Error("çıkış", ex); }
+            }))
+                App.Instance.ExitApp();
+        }
+
+        // Yönetici izniyle açılan kopya, izni isteyen işi yapar.
+        void RunIntent(string intent)
+        {
+            Diag.Log("yönetici izniyle istenen iş: " + intent);
+            if (intent == "erisim-ac") StartAccess();
+            else if (intent == "erisim-kapat") StopAccess();
+            else if (intent == "dns-oto") ResetDns();
+            else if (intent.StartsWith("dns=", StringComparison.Ordinal))
+            {
+                string name = intent.Substring(4);
+                var profile = ProfileStore.Load().FirstOrDefault(p => p.Name == name);
+                if (profile != null) ApplyProfile(profile);
+            }
+            else if (intent == "baslangic=1") SetAutostart(true);
+            else if (intent == "baslangic=0") SetAutostart(false);
         }
 
         // ---- Açılış ve kapanış ----
 
         public void StartBackgroundWork()
         {
+            // Ayar anahtarı 2.x'ten kalma adıyla korunur (kullanıcının seçimi yükseltmede kaybolmasın).
+            // Store sürümü erişimi kendiliğinden başlatmaz (bunun için yönetici izni, yani UAC gerekir); erişim yalnızca
+            // kullanıcı açınca başlar. Son oturumda açıktıysa oturum açılışında hatırlatılır.
+            bool autoAccess = !Settings.Packaged && Settings.Get("zapret.otomatik", "1") == "1";
+            bool accessWasOn = Settings.Get(AccessWasOnKey, "0") == "1";
+
             if (!Elevated)
             {
-                // İzinsiz kopya başlangıç görevini kendi yoluna yönlendirmeye, erişimi başlatmaya ya da DNS'i geri
-                // almaya çalışmaz; bunların hepsi zaten başarısız olur.
-                Diag.Log("yönetici izni yok: arka plan işleri atlandı");
+                // İzinsiz kopya sistem ayarlarına dokunmaz. Erişim yönetici izni ister: oturum açılışında UAC sorulmaz,
+                // kullanıcıya erişimi tek tıkla açabileceği söylenir.
+                Diag.Log("yönetici izni yok: sistem ayarı gerektiren arka plan işleri atlandı");
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    try { Autostart.RepairIfStale(); } catch (Exception ex) { Diag.Error("başlangıç görevi onarımı", ex); }
+                    bool leftover = false;
+                    try { leftover = Nrpt.Present(); } catch (Exception) { }
+                    if (leftover) { SetAccessError(LeftoverRuleMessage); RaiseUi(); }
+                    else if ((autoAccess || accessWasOn) && Program.StartInTray)
+                        OnUi(() => Notify("Erişim", "Erişim kapalı. Açmak için bildirim alanındaki DNS Pilot simgesinden \"Erişimi başlat\"ı seçin.", false));
+                    RequestRefresh(0);
+                });
                 return;
             }
 
@@ -332,8 +399,15 @@ namespace DnsPilot
             if (SavedDns != null)
                 Enqueue(new Job { Title = "Önceki DNS ayarına dönülüyor", Work = RestoreSavedDns });
 
-            // Ayar anahtarı 2.x'ten kalma adıyla korunur (kullanıcının seçimi yükseltmede kaybolmasın).
-            bool autoAccess = Settings.Get("zapret.otomatik", "1") == "1";
+            // Yönetici izni bir iş için istendiyse o iş yapılır. Erişimi açma/kapatma isteği "açılışta başlat" ayarından önce gelir.
+            // Erişim işi istendiyse kalan kural temizliği de o işin içinde yapılır (Start ve Stop eski kuralı siler).
+            string intent = Intent;
+            if (intent != null)
+            {
+                RunIntent(intent);
+                if (intent == "erisim-ac" || intent == "erisim-kapat") return;
+            }
+
             if (autoAccess)
             {
                 ThreadPool.QueueUserWorkItem(delegate
@@ -374,6 +448,7 @@ namespace DnsPilot
 
         public void ApplyProfile(DnsProfile profile)
         {
+            if (NeedsElevation("dns=" + profile.Name)) return;
             Enqueue(new Job
             {
                 Kind = "dns",
@@ -392,6 +467,7 @@ namespace DnsPilot
 
         public void ResetDns()
         {
+            if (NeedsElevation("dns-oto")) return;
             Enqueue(new Job
             {
                 Kind = "dns",
@@ -420,6 +496,8 @@ namespace DnsPilot
             var s = snapshot;
             var active = s.Dns.DohOn ? s.Profiles.FirstOrDefault(p => p.Name == s.Dns.Matched && p.Doh != null) : null;
             if (active != null)
+            {
+                if (NeedsElevation("dns=" + active.Name)) return;
                 Enqueue(new Job
                 {
                     Kind = "dns",
@@ -427,6 +505,7 @@ namespace DnsPilot
                     DnsTarget = active.Name,
                     Work = () => Elevated ? DnsManager.Apply(active) : DnsElevationMessage,
                 });
+            }
             else RaiseUi();
         }
 
@@ -473,6 +552,9 @@ namespace DnsPilot
 
         public readonly Bypass Bypass = new Bypass();
 
+        // Kullanıcı erişimi açık bıraktı mı (kapatmadan çıktı ya da oturumu kapattı)? Oturum açılışındaki hatırlatma için.
+        const string AccessWasOnKey = "erisim.acik";
+
         // Discord masaüstü uygulamasının güncelleme kontrolü sürücüsüz yolla geçemez (TLS 1.2, bkz. DiscordFix);
         // bu seçenek Discord'un güncelleme adresini yerel aktarıcıya yönlendirir ve "başarısızsa yine de aç" ayarını yazar.
         public static bool DiscordCompat { get { return Settings.Get("erisim.discord", "1") == "1"; } }
@@ -500,6 +582,7 @@ namespace DnsPilot
 
         public void StartAccess()
         {
+            if (NeedsElevation("erisim-ac")) return;
             Enqueue(new Job
             {
                 Kind = "access",
@@ -518,6 +601,7 @@ namespace DnsPilot
                     Step("ad çözümleme kuralı ekleniyor");
                     string error = Bypass.Start();
                     if (error == null && DiscordCompat) { DiscordFix.Ensure(m => Diag.Log("erişim: " + m)); DiscordFix.StartWatching(m => Diag.Log("erişim: " + m)); }
+                    if (error == null) Settings.Set(AccessWasOnKey, "1");
                     SetAccessError(error);
                     return error;
                 },
@@ -528,6 +612,10 @@ namespace DnsPilot
         public void StopAccess()
         {
             AccessError = null;
+            // İzinsiz kopyada erişim çalışmaz; yalnızca önceki oturumdan kalan kural varsa silmek için yönetici izni gerekir.
+            bool leftover = false;
+            if (!Elevated) try { leftover = Nrpt.Present(); } catch (Exception) { }
+            if (leftover && NeedsElevation("erisim-kapat")) return;
             Enqueue(new Job
             {
                 Kind = "access",
@@ -540,6 +628,7 @@ namespace DnsPilot
                     else if (Nrpt.Present()) Nrpt.RemoveAll(); // önceki oturumdan (çökme) kalan kural
                     DiscordFix.StopWatching();
                     DiscordFix.Remove(m => Diag.Log("erişim: " + m));
+                    Settings.Set(AccessWasOnKey, null);
                     return null;
                 },
                 Success = () => "Erişim durduruldu.",
@@ -552,6 +641,9 @@ namespace DnsPilot
 
         public void SetAutostart(bool on)
         {
+            // Store sürümü Windows'un paket başlangıç görevini kullanır (yönetici izni gerekmez). Klasik kurulumun görevi
+            // yönetici izniyle başladığından oluşturulması da yönetici izni ister.
+            if (!Settings.Packaged && NeedsElevation(on ? "baslangic=1" : "baslangic=0")) return;
             Enqueue(new Job
             {
                 Kind = "autostart",
@@ -642,9 +734,60 @@ namespace DnsPilot
         public bool Current;
     }
 
-    // Yönetici yetkisiyle sessizce başlamak için görev zamanlayıcı (Run anahtarı her açılışta UAC sorar).
+    // Windows ile başlat.
+    //  - Store sürümü: paketin kendi başlangıç görevi (AppxManifest: windows.startupTask). Uygulama oturum açılışında
+    //    yönetici izni olmadan bildirim alanında başlar; Görev Yöneticisi → Başlangıç uygulamaları'nda görünür ve
+    //    paket kaldırılınca Windows tarafından silinir.
+    //  - Klasik kurulum: yönetici yetkisiyle sessizce başlamak için görev zamanlayıcı (Run anahtarı her açılışta UAC sorar).
     static class Autostart
     {
+        const string StartupTaskId = "DNSPilotStartup";
+
+        static Windows.ApplicationModel.StartupTask PackageTask()
+        {
+            return Windows.ApplicationModel.StartupTask.GetAsync(StartupTaskId).AsTask().GetAwaiter().GetResult();
+        }
+
+        static bool PackageTaskEnabled()
+        {
+            var state = PackageTask().State;
+            return state == Windows.ApplicationModel.StartupTaskState.Enabled ||
+                   state == Windows.ApplicationModel.StartupTaskState.EnabledByPolicy;
+        }
+
+        static string EnablePackageTask()
+        {
+            var state = PackageTask().RequestEnableAsync().AsTask().GetAwaiter().GetResult();
+            switch (state)
+            {
+                case Windows.ApplicationModel.StartupTaskState.Enabled:
+                case Windows.ApplicationModel.StartupTaskState.EnabledByPolicy:
+                    return null;
+                case Windows.ApplicationModel.StartupTaskState.DisabledByUser:
+                    return "Windows ile başlatma Görev Yöneticisi'nde kapatılmış. Görev Yöneticisi → Başlangıç uygulamaları'ndan DNS Pilot'u etkinleştirin.";
+                case Windows.ApplicationModel.StartupTaskState.DisabledByPolicy:
+                    return "Windows ile başlatma bu bilgisayarda yönetici ilkesiyle kapatılmış.";
+                default:
+                    return "Windows ile başlatma etkinleştirilemedi (" + state + ").";
+            }
+        }
+
+        // 3.0.0 test paketleri yönetici yetkili "DNSPilot" görevini kuruyordu. Store sürümü artık kullanmaz: görev silinir
+        // (yönetici izni varsa), kullanıcı açmışsa paket başlangıç görevine taşınır.
+        static void MigratePackagedTask()
+        {
+            if (Settings.Get(WantKey, "0") == "1")
+            {
+                try { if (!PackageTaskEnabled()) EnablePackageTask(); } catch (Exception ex) { Diag.Error("başlangıç görevi taşıma", ex); }
+                if (!Settings.IsElevated) return; // eski görev yönetici izniyle açılınca silinir
+                Settings.Set(WantKey, null);
+            }
+            if (Settings.IsElevated && DnsManager.Run("schtasks.exe", "/query /tn \"DNSPilot\"", null) == 0)
+            {
+                DnsManager.Run("schtasks.exe", "/delete /tn \"DNSPilot\" /f", null);
+                Diag.Log("eski yönetici yetkili başlangıç görevi silindi");
+            }
+        }
         // Görev Zamanlayıcı'da görünen ad. Store sürümü ayrı ad kullanır; klasik kurulumla çakışmaz.
         static readonly string TaskName = Settings.Packaged ? "DNSPilot" : "DNS Pilot";
         static string TaskArg { get { return "\"" + TaskName + "\""; } }
@@ -661,6 +804,7 @@ namespace DnsPilot
 
         public static bool IsEnabled()
         {
+            if (Settings.Packaged) return PackageTaskEnabled();
             return DnsManager.Run("schtasks.exe", "/query /tn " + TaskArg, null) == 0;
         }
 
@@ -668,6 +812,12 @@ namespace DnsPilot
         // bu exe'ye sessizce yeniden yönlendirilir. Açılışta çağrılır.
         public static void RepairIfStale()
         {
+            if (Settings.Packaged)
+            {
+                MigratePackagedTask();
+                return;
+            }
+            if (!Settings.IsElevated) return; // klasik görev yönetici izniyle onarılır
             try
             {
                 if (!Settings.Packaged && DnsManager.Run("schtasks.exe", "/query /tn " + LegacyTaskName, null) == 0)
@@ -742,6 +892,7 @@ namespace DnsPilot
 
         public static string Enable()
         {
+            if (Settings.Packaged) return EnablePackageTask();
             string user = SecurityElement.Escape(WindowsIdentity.GetCurrent().Name);
             string exe = SecurityElement.Escape(LaunchPath());
             var now = DateTime.Now;
@@ -775,6 +926,12 @@ namespace DnsPilot
 
         public static string Disable()
         {
+            if (Settings.Packaged)
+            {
+                PackageTask().Disable();
+                Settings.Set(WantKey, null);
+                return null;
+            }
             var log = new StringBuilder();
             DnsManager.Run("schtasks.exe", "/delete /tn " + TaskArg + " /f", log);
             if (Settings.Packaged) Settings.Set(WantKey, null);

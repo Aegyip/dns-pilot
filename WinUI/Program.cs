@@ -26,11 +26,31 @@ namespace DnsPilot
             if (args.Any(a => string.Equals(a, "--dns-sifirla", StringComparison.OrdinalIgnoreCase)))
                 return ResetDnsForUninstall();
 
+            bool restarted = args.Any(a => string.Equals(a, "--yeniden", StringComparison.OrdinalIgnoreCase));
+
+            // Klasik kurulum eskisi gibi açılışta yönetici izni ister (exe bildirimi "asInvoker": Store paketi kendiliğinden
+            // yönetici olmaz). Kullanıcı "Hayır" derse uygulama izinsiz açılır; izin gereken işlerde yeniden sorulur.
+            if (!DnsDegistirici.Settings.Packaged && !DnsDegistirici.Settings.IsElevated && !restarted)
+            {
+                try
+                {
+                    string forward = string.Join(" ", args.Select(a => "\"" + a.Replace("\"", "") + "\""));
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath, "--yeniden " + forward)
+                    { UseShellExecute = true, Verb = "runas" });
+                    return 0;
+                }
+                catch (Exception) { } // reddedildi: izinsiz devam
+            }
+
+            foreach (var a in args)
+                if (a.StartsWith("--islem=", StringComparison.OrdinalIgnoreCase))
+                    AppController.Intent = Uri.UnescapeDataString(a.Substring(8));
+
             bool created;
             using (var mutex = new Mutex(true, MutexName, out created))
             {
                 // "Yönetici olarak yeniden başlat": eski kopya kapanırken yenisi birkaç saniye bekler.
-                if (!created && args.Any(a => string.Equals(a, "--yeniden", StringComparison.OrdinalIgnoreCase)))
+                if (!created && restarted)
                 {
                     try { created = mutex.WaitOne(15000); }
                     catch (AbandonedMutexException) { created = true; }
@@ -46,6 +66,17 @@ namespace DnsPilot
                 StartInTray = args.Any(a => string.Equals(a, "--tray", StringComparison.OrdinalIgnoreCase));
                 NormalizePriority();
                 WinRT.ComWrappersSupport.InitializeComWrappers();
+                // Store sürümü oturum açılışında paketin başlangıç göreviyle başlar (komut satırı argümanı yoktur).
+                if (DnsDegistirici.Settings.Packaged && !StartInTray)
+                {
+                    try
+                    {
+                        var activation = Windows.ApplicationModel.AppInstance.GetActivatedEventArgs();
+                        if (activation != null && activation.Kind == Windows.ApplicationModel.Activation.ActivationKind.StartupTask)
+                            StartInTray = true;
+                    }
+                    catch (Exception ex) { DnsDegistirici.Diag.Log("açılış türü okunamadı: " + ex.Message); }
+                }
                 Application.Start(p =>
                 {
                     var context = new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread());

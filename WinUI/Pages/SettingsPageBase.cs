@@ -113,10 +113,10 @@ namespace DnsPilot.Pages
                 {
                     IsOpen = true,
                     IsClosable = false,
-                    Severity = InfoBarSeverity.Warning,
-                    Title = "Yönetici izni yok",
-                    Message = "DNS Pilot yönetici izniyle çalışmıyor; DNS ayarları değiştirilemez ve erişim başlatılamaz.",
-                    ActionButton = Btn("Yönetici olarak yeniden başlat", App.RestartElevated),
+                    Severity = InfoBarSeverity.Informational,
+                    Title = "Yönetici izni",
+                    Message = "DNS ayarını değiştirdiğinizde ya da erişimi açıp kapattığınızda Windows yönetici izni ister. " +
+                              "İzin verdiğinizde DNS Pilot yönetici olarak yeniden açılır ve işlemi yapar.",
                     Margin = new Thickness(0, 0, 0, 8),
                 });
 

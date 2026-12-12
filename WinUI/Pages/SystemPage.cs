@@ -35,7 +35,9 @@ namespace DnsPilot.Pages
         protected override void Build(StackPanel s)
         {
             s.Children.Add(Card("", "Windows ile başlat",
-                "Oturum açtığınızda uygulama, yönetici onayı istemeden bildirim alanında başlar.",
+                DnsDegistirici.Settings.Packaged
+                    ? "Oturum açtığınızda uygulama bildirim alanında başlar. Görev Yöneticisi → Başlangıç uygulamaları'ndan da yönetebilirsiniz."
+                    : "Oturum açtığınızda uygulama, yönetici onayı istemeden bildirim alanında başlar.",
                 Toggle(App.AutostartEnabled == true, App.SetAutostart, App.AutostartEnabled.HasValue)));
             s.Children.Add(Link("", "Uygulama klasörünü aç",
                 "DNS profillerinin, ayarların ve site listesinin bulunduğu klasörü Dosya Gezgini'nde açar.",

@@ -4,8 +4,8 @@
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
     <security>
       <requestedPrivileges xmlns="urn:schemas-microsoft-com:asm.v3">
-        <!-- DNS ayarları ve ad çözümleme kuralı (NRPT) yönetici yetkisi ister. -->
-        <requestedExecutionLevel level="requireAdministrator" uiAccess="false"/>
+        <!-- Uygulama yönetici izni olmadan açılır; DNS ve ad çözümleme kuralı (NRPT) işleri için gerektiğinde UAC ile yönetici izni istenir. -->
+        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
       </requestedPrivileges>
     </security>
   </trustInfo>

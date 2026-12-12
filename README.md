@@ -6,7 +6,8 @@
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows11&logoColor=white" alt="Windows 10 | 11">
   <img src="https://img.shields.io/badge/.NET%208-WinUI%203-512BD4?logo=dotnet&logoColor=white" alt=".NET 8 · WinUI 3">
   <img src="https://img.shields.io/badge/DNS%20over%20HTTPS-destekli-16A34A" alt="DNS over HTTPS">
-  <img src="https://img.shields.io/badge/Microsoft%20Store-incelemede-F59E0B?logo=microsoftstore&logoColor=white" alt="Microsoft Store: incelemede">
+  <a href="https://apps.microsoft.com/detail/9PL0M0W0MP7L"><img src="https://img.shields.io/badge/Microsoft%20Store-yay%C4%B1nda-16A34A?logo=microsoftstore&logoColor=white" alt="Microsoft Store: yayında"></a>
+  <a href="https://github.com/Aegyip/dns-pilot/releases/latest"><img src="https://img.shields.io/github/v/release/Aegyip/dns-pilot?label=s%C3%BCr%C3%BCm&color=2155F2" alt="Son sürüm"></a>
   <img src="https://img.shields.io/badge/fiyat-%C3%BCcretsiz-2155F2" alt="Ücretsiz">
 </p>
 
@@ -56,8 +57,14 @@
 
 <p align="center">
   <a href="https://apps.microsoft.com/detail/9PL0M0W0MP7L"><img src="https://img.shields.io/badge/Microsoft%20Store'dan%20edinin-0078D4?style=for-the-badge&logo=microsoftstore&logoColor=white" alt="Microsoft Store'dan edinin"></a>
-  <br><sub>Store incelemesi sürüyor; yayımlandığında bu bağlantı etkinleşir. Güncellemeler Store üzerinden otomatik gelir.</sub>
+  <br><sub>DNS Pilot Microsoft Store'da yayında. Güncellemeler Store üzerinden otomatik gelir.</sub>
 </p>
+
+<details>
+<summary><b>Store olmadan kurulum (klasik kurucu)</b></summary>
+
+[Son sürüm sayfasından](https://github.com/Aegyip/dns-pilot/releases/latest) `DNSPilot-Setup-<sürüm>.exe` dosyasını indirip çalıştırın. Uygulama `Program Files\DNS Pilot\` altına kurulur; önceki klasik kurulumun üzerine kurulur ve ayarlarınız korunur. Kurucu imzasız olduğu için Windows SmartScreen uyarı gösterebilir: **Ek bilgi → Yine de çalıştır**. Klasik kurulum otomatik güncellenmez; yeni sürümleri bu sayfadan alın.
+</details>
 
 <details>
 <summary><b>Kaynaktan derleme</b></summary>
@@ -95,18 +102,22 @@ dotnet build WinUI\DnsPilot.WinUI.csproj -c Debug -p:Platform=x64
 
 ## 🔐 Yönetici izni ve sistemde yapılan değişiklikler
 
-DNS sunucusunu değiştirmek ve ad çözümleme kuralı eklemek Windows'ta yalnızca yöneticiye açıktır; kullanıcı başına bir yolu yoktur. Bu yüzden DNS Pilot açılırken standart Windows izin penceresiyle (UAC) bir kez yönetici izni ister. Sürücü, hizmet ya da VPN kurmaz.
+DNS sunucusunu değiştirmek ve ad çözümleme kuralı eklemek Windows'ta yalnızca yöneticiye açıktır; kullanıcı başına bir yolu yoktur. DNS Pilot sürücü, hizmet ya da VPN kurmaz.
+
+- **Microsoft Store sürümü** yönetici izni olmadan açılır. DNS'i değiştirdiğinizde ya da erişimi açıp kapattığınızda Windows'un standart izin penceresi (UAC) çıkar; **Evet** derseniz DNS Pilot yönetici olarak yeniden açılır ve işlemi yapar, **Hayır** derseniz hiçbir ayar değişmez. Bu yüzden Store sürümü erişimi açılışta kendiliğinden başlatmaz.
+- **Klasik kurulum** açılırken bir kez yönetici izni ister.
 
 | Değişiklik | Ne zaman | Nasıl geri alınır |
 |---|---|---|
 | Ağ bağdaştırıcısının DNS sunucuları ve DNS over HTTPS ayarı (`netsh`, Windows DNS istemcisi) | Bir DNS profili seçtiğinizde | **Otomatik (modem / ISS)** seçince. Uygulama kapanınca seçiminiz kalır. |
 | Ad çözümleme ilkesi (NRPT) kuralı, `HKLM` altında geçici anahtar | Erişim açıldığında | Erişim kapanınca ya da uygulamadan çıkınca silinir; bilgisayar yeniden başlatılınca da kendiliğinden silinir. |
 | Discord'un `settings.json` dosyasında güncelleme adresi ve güncelleme denetimi süresi | Erişim ve **Discord uyumluluğu** açıkken | Erişim kapatılınca ikisi de silinir; uygulamadan çıkınca güncelleme adresi geri alınır. |
-| Görev Zamanlayıcı'da `DNSPilot` görevi (oturum açılınca en yüksek yetkiyle başlar, izin penceresi çıkmaz) | Yalnızca **Sistem → Windows ile başlat** açılırsa; varsayılan olarak kapalıdır | Ayar kapatılınca silinir. Store sürümünde görev 14 gün sonra kendiliğinden sona erip silinir; uygulama her açılışta bu süreyi uzatır. |
+| **Store sürümü:** paketin kendi başlangıç görevi (Görev Yöneticisi → Başlangıç uygulamaları'nda görünür, yönetici izni olmadan başlar) | Yalnızca **Sistem → Windows ile başlat** açılırsa; varsayılan olarak kapalıdır | Ayar kapatılınca devre dışı kalır; uygulama kaldırılınca Windows siler. |
+| **Klasik kurulum:** Görev Zamanlayıcı'da `DNS Pilot` görevi (oturum açılınca en yüksek yetkiyle başlar, izin penceresi çıkmaz) | Yalnızca **Sistem → Windows ile başlat** açılırsa; varsayılan olarak kapalıdır | Ayar kapatılınca ya da kaldırıcıyla silinir. |
 
 ### Kaldırma
 
-- **Microsoft Store sürümü:** Ayarlar → Uygulamalar → Yüklü uygulamalar → DNS Pilot → Kaldır. Windows, Store uygulamasını kaldırırken uygulamanın kodunu çalıştırmaz. Bu yüzden kaldırmadan önce DNS'i **Otomatik (modem / ISS)** yapın ve **Windows ile başlat**'ı kapatın. Kapatmayı unutursanız başlangıç görevi en geç 14 gün içinde kendiliğinden silinir. Ayar dosyaları Windows tarafından silinir.
+- **Microsoft Store sürümü:** Ayarlar → Uygulamalar → Yüklü uygulamalar → DNS Pilot → Kaldır. Windows, Store uygulamasını kaldırırken uygulamanın kodunu çalıştırmaz. Bu yüzden DNS'i değiştirdiyseniz kaldırmadan önce **Otomatik (modem / ISS)** yapın. Başlangıç görevi ve ayar dosyaları Windows tarafından silinir.
 - **Klasik kurulum:** Ayarlar → Uygulamalar'dan ya da `uninstall.exe /uninstall` ile kaldırılır. Kaldırıcı başlangıç görevini siler ve DNS'i uygulamanın profillerinden birindeyse otomatik ayara döndürür.
 
 <details>
@@ -166,14 +177,16 @@ DNS Pilot is a free, open-source Windows tray utility (WinUI 3, .NET 8).
 - **Encrypted DNS:** switches the active network adapters to Cloudflare, Google, Quad9 or AdGuard with DNS over HTTPS, or back to the ISP's automatic DNS.
 - **Driverless access:** for user-listed domains only (e.g. discord.com), a temporary Name Resolution Policy Table rule sends lookups to the app's local resolver on `127.88.0.1`. Connections to those domains go to a local listener that connects directly to the original server and splits only the first TLS record. Nothing is decrypted, no VPN or remote server is used, and no driver or service is installed.
 
-**Why administrator rights are needed:** changing adapter DNS servers and adding an NRPT rule are machine-wide settings that Windows allows only for administrators; there is no per-user API. The app asks once through the standard UAC prompt when it starts.
+**Why administrator rights are needed:** changing adapter DNS servers and adding an NRPT rule are machine-wide settings that Windows allows only for administrators; there is no per-user API. The Store build starts without administrator rights and shows the standard UAC prompt only when you change DNS or turn access on or off; if you decline, nothing changes. The classic installer build asks once at startup.
+
+**Get it:** [Microsoft Store](https://apps.microsoft.com/detail/9PL0M0W0MP7L) (auto-updates), or the classic installer from the [latest release](https://github.com/Aegyip/dns-pilot/releases/latest).
 
 **System changes and how they are undone:**
 
 - Adapter DNS / DoH settings change only when the user picks a profile. They stay as the user set them until the user picks *Automatic (modem / ISP)*.
 - The NRPT rule is a volatile registry key: it is removed when access is turned off or the app exits, and Windows drops it on reboot.
 - With *Discord compatibility* on, Discord's `settings.json` gets a local update endpoint and an update-check deadline. Both are removed when access is turned off; the endpoint is also removed on exit.
-- *Start with Windows* is off by default. When the user turns it on, the app creates a visible Task Scheduler entry (`DNSPilot`) that starts the app elevated at logon. Turning the option off deletes the task. In the Store build the task expires and deletes itself after 14 days unless the app extends it, so it does not outlive an uninstall.
+- *Start with Windows* is off by default. In the Store build it uses the package's own startup task (listed in Task Manager → Startup apps, runs without elevation, removed by Windows on uninstall). In the classic build it creates a visible Task Scheduler entry (`DNS Pilot`) that starts the app elevated at logon. Turning the option off removes either one.
 
 **Uninstall:** Settings → Apps → Installed apps → DNS Pilot → Uninstall. Windows runs no app code during a Store uninstall, so set DNS back to *Automatic* first if you changed it.
 

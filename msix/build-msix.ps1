@@ -37,6 +37,11 @@ if ($TestName -and $TestPublisher) {
 # Paket sürücü içermez (Store politikası 10.2.4.2). Eski bir yayımlama klasöründen kalmış olsa bile denetlenir.
 $bad = Get-ChildItem $layout -Recurse -File | Where-Object { $_.Extension -eq '.sys' -or $_.Name -match '^(winws2?|WinDivert.*|cygwin1)\.' }
 if ($bad) { throw "Pakette sürücü/Zapret dosyası var: $($bad.FullName -join ', ')" }
+# Store politikası 10.6.3: allowElevation (kendiliğinden yönetici olma) reddedildi; paket bu yetkiyi istemez ve exe
+# bildirimi yönetici izni zorunlu kılmaz. İkisinden biri geri gelirse paketlenmez.
+if ([IO.File]::ReadAllText((Join-Path $layout 'AppxManifest.xml')) -match 'Name="allowElevation"') { throw "AppxManifest.xml allowElevation içeriyor" }
+$exeText = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $layout 'DnsPilot.exe')))
+if ($exeText -match 'requireAdministrator|highestAvailable') { throw "DnsPilot.exe bildirimi yönetici izni istiyor (asInvoker olmalı)" }
 
 # Simgeler: logo PNG'lerinden gereken boyutlar
 function Save-Scaled($src, $size, $dst) {

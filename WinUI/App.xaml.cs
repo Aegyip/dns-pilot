@@ -63,6 +63,8 @@ namespace DnsPilot
             if (!Program.StartInTray) ShowWindow(null);
         }
 
+        public bool WindowOpen { get { return window != null; } }
+
         public void ShowWindow(string page)
         {
             if (window == null)

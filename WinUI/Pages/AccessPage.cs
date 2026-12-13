@@ -38,8 +38,17 @@ namespace DnsPilot.Pages
                 "Discord masaüstü uygulamasının güncellemeleri DNS Pilot üzerinden indirilir (Discord'un güncelleme adresi bu bilgisayardaki aktarıcıya yönlendirilir). Aktarıcıya ulaşılamazsa Discord birkaç saniye bekleyip yüklü sürümle açılır. Erişim kapatılınca ayarlar geri alınır.",
                 Toggle(AppController.DiscordCompat, App.SetDiscordCompat)));
 
-            // Store sürümü erişimi kendiliğinden başlatmaz (yönetici izni gerekir); bu seçenek yalnızca klasik kurulumda.
-            if (!Settings.Packaged)
+            // Store sürümü oturum açılarak başlarken yönetici izni yoktur: seçilirse açılışta Windows izin sorar.
+            if (Settings.Packaged)
+            {
+            Section(s, "Başlangıç");
+            s.Children.Add(Card("", "Oturum açılışında başlat",
+                "Windows'a giriş yaptığınızda erişim otomatik başlar. Erişim yönetici izni gerektirdiğinden her açılışta Windows onay ister. " +
+                "Sistem → \"Windows ile başlat\" da açık olmalıdır.",
+                Toggle(Settings.Get(AppController.PackagedAutoAccessKey, "0") == "1",
+                       v => Settings.Set(AppController.PackagedAutoAccessKey, v ? "1" : null))));
+            }
+            else
             {
             Section(s, "Başlangıç");
             s.Children.Add(Card("", "Uygulama açıldığında başlat",

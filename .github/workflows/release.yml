@@ -1,0 +1,139 @@
+# Sürüm yayımlama: v3.0.2 gibi bir etiket gönderilince (git push origin v3.0.2) ya da Actions sekmesinden elle başlatılınca
+#   1) uygulama derlenir, MSIX paketi ve klasik kurucu üretilir,
+#   2) GitHub'da sürüm (release) açılır, kurucu eklenir,
+#   3) MSIX paketi Microsoft Store'a gönderilir (scripts\store-submit.ps1).
+# Depo herkese açık olduğundan GitHub'ın barındırdığı Windows makineleri ücretsizdir; ayrı sunucu gerekmez.
+# Ayrıntılar: docs\otomatik-yayin.md
+name: Sürüm yayımla
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Sürüm (ör. 3.0.2). Bu commit "v<sürüm>" olarak etiketlenir.'
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Derle ve paketle
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sürümü belirle
+        id: ver
+        shell: pwsh
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref_name }}
+        run: |
+          $v = if ($env:EVENT -eq 'workflow_dispatch') { $env:INPUT_VERSION.Trim() } else { $env:REF.TrimStart('v') }
+          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "Geçersiz sürüm: '$v' (ör. 3.0.2)" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Sürüm: $v"
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Sürüm numarasını dosyalara yaz
+        shell: powershell
+        run: scripts\set-version.ps1 -Version ${{ steps.ver.outputs.version }}
+
+      - name: Uygulamayı yayımla
+        shell: powershell
+        run: WinUI\publish.ps1
+
+      - name: MSIX paketi (Store için, imzasız)
+        shell: powershell
+        run: |
+          $pkgs = (& dotnet nuget locals global-packages --list) -replace '^global-packages:\s*', ''
+          $tool = Get-ChildItem (Join-Path $pkgs.Trim() 'microsoft.windows.sdk.buildtools') -Recurse -Filter makeappx.exe |
+                  Where-Object { $_.Directory.Name -eq 'x64' } | Sort-Object FullName | Select-Object -Last 1
+          if (-not $tool) { throw "makeappx.exe bulunamadı" }
+          msix\build-msix.ps1 -Tools $tool.DirectoryName -Out "dist\DNSPilot-${{ steps.ver.outputs.version }}.msix"
+
+      - name: Klasik kurucu
+        shell: powershell
+        run: installer\build-setup.ps1 -SkipPublish
+
+      - name: Paket kimliğini doğrula
+        shell: powershell
+        run: |
+          $m = [xml](Get-Content dist\msix-layout\AppxManifest.xml -Raw -Encoding UTF8)
+          $id = $m.Package.Identity
+          Write-Host "Paket: $($id.Name) $($id.Version) $($id.Publisher)"
+          if ($id.Name -ne 'Aegyip.DNSPilot') { throw "Paket adı Store kimliğiyle aynı değil: $($id.Name)" }
+          if ($id.Version -ne '${{ steps.ver.outputs.version }}.0') { throw "Paket sürümü yanlış: $($id.Version)" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paketler
+          path: |
+            dist/DNSPilot-${{ steps.ver.outputs.version }}.msix
+            dist/DNSPilot-Setup-${{ steps.ver.outputs.version }}.exe
+          if-no-files-found: error
+
+  github-release:
+    name: GitHub sürümü
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: paketler
+          path: dist
+      - name: Sürümü aç
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          setup="dist/DNSPilot-Setup-$V.exe"
+          sha=$(sha256sum "$setup" | cut -d' ' -f1)
+          notes="docs/surum-notlari/$V.md"
+          {
+            if [ -f "$notes" ]; then cat "$notes"; else echo "## DNS Pilot $V"; fi
+            echo
+            echo "**Önerilen kurulum:** [Microsoft Store](https://apps.microsoft.com/detail/9PL0M0W0MP7L). Güncellemeler Store üzerinden otomatik gelir."
+            echo
+            echo "Store kullanmak istemiyorsanız \`DNSPilot-Setup-$V.exe\` dosyasını indirip çalıştırın (klasik kurulum). Kurucu imzasız olduğu için SmartScreen uyarı gösterebilir: **Ek bilgi → Yine de çalıştır**."
+            echo
+            echo "\`DNSPilot-Setup-$V.exe\` SHA-256: \`$sha\`"
+          } > body.md
+          if gh release view "v$V" >/dev/null 2>&1; then
+            gh release upload "v$V" "$setup" --clobber
+          else
+            gh release create "v$V" "$setup" --title "DNS Pilot $V" --notes-file body.md --target "$GITHUB_SHA"
+          fi
+
+  store:
+    name: Microsoft Store'a gönder
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: paketler
+          path: dist
+      - name: Gönder
+        shell: pwsh
+        env:
+          STORE_TENANT_ID: ${{ secrets.STORE_TENANT_ID }}
+          STORE_CLIENT_ID: ${{ secrets.STORE_CLIENT_ID }}
+          STORE_CLIENT_SECRET: ${{ secrets.STORE_CLIENT_SECRET }}
+        run: scripts/store-submit.ps1 -PackagePath "dist/DNSPilot-${{ needs.build.outputs.version }}.msix"

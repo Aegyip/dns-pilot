@@ -10,7 +10,7 @@
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
   IgnorableNamespaces="uap uap5 rescap">
 
-  <Identity Name="Aegyip.DNSPilot" Publisher="CN=05566F3D-DB44-4AE1-8BAA-3D73B26508DA" Version="3.0.1.0" ProcessorArchitecture="x64" />
+  <Identity Name="Aegyip.DNSPilot" Publisher="CN=05566F3D-DB44-4AE1-8BAA-3D73B26508DA" Version="3.0.2.0" ProcessorArchitecture="x64" />
 
   <Properties>
     <DisplayName>DNS Pilot</DisplayName>

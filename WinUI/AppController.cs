@@ -380,7 +380,14 @@ namespace DnsPilot
                     try { Autostart.RepairIfStale(); } catch (Exception ex) { Diag.Error("başlangıç görevi onarımı", ex); }
                     bool leftover = false;
                     try { leftover = Nrpt.Present(); } catch (Exception) { }
-                    if (leftover) { SetAccessError(LeftoverRuleMessage); RaiseUi(); }
+                    // Store sürümü: kullanıcı "oturum açılışında başlat"ı seçtiyse yönetici izni (UAC) istenir; izinli kopya
+                    // erişimi başlatır (kalan kural da o sırada silinir). Reddedilirse uygulama izinsiz devam eder.
+                    if (Settings.Packaged && Program.StartInTray && Settings.Get(PackagedAutoAccessKey, "0") == "1")
+                    {
+                        Diag.Log("oturum açılışı: erişim için yönetici izni isteniyor");
+                        StartAccess();
+                    }
+                    else if (leftover) { SetAccessError(LeftoverRuleMessage); RaiseUi(); }
                     else if ((autoAccess || accessWasOn) && Program.StartInTray)
                         OnUi(() => Notify("Erişim", "Erişim kapalı. Açmak için bildirim alanındaki DNS Pilot simgesinden \"Erişimi başlat\"ı seçin.", false));
                     RequestRefresh(0);
@@ -554,6 +561,8 @@ namespace DnsPilot
 
         // Kullanıcı erişimi açık bıraktı mı (kapatmadan çıktı ya da oturumu kapattı)? Oturum açılışındaki hatırlatma için.
         const string AccessWasOnKey = "erisim.acik";
+        // Store sürümü: oturum açılışında yönetici izni isteyip erişimi başlat (Erişim sayfasındaki seçenek).
+        public const string PackagedAutoAccessKey = "erisim.oturum";
 
         // Discord masaüstü uygulamasının güncelleme kontrolü sürücüsüz yolla geçemez (TLS 1.2, bkz. DiscordFix);
         // bu seçenek Discord'un güncelleme adresini yerel aktarıcıya yönlendirir ve "başarısızsa yine de aç" ayarını yazar.

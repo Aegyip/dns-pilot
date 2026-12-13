@@ -1,0 +1,29 @@
+# Her push ve pull request'te uygulamanın derlendiğini ve MSIX paketinin Store kurallarına uyduğunu denetler
+# (sürücü yok, allowElevation yok, exe yönetici izni istemiyor: msix\build-msix.ps1). Hiçbir şey yayımlamaz.
+name: Derleme denetimi
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Uygulamayı yayımla
+        shell: powershell
+        run: WinUI\publish.ps1
+      - name: MSIX paketi
+        shell: powershell
+        run: |
+          $pkgs = (& dotnet nuget locals global-packages --list) -replace '^global-packages:\s*', ''
+          $tool = Get-ChildItem (Join-Path $pkgs.Trim() 'microsoft.windows.sdk.buildtools') -Recurse -Filter makeappx.exe |
+                  Where-Object { $_.Directory.Name -eq 'x64' } | Sort-Object FullName | Select-Object -Last 1
+          if (-not $tool) { throw "makeappx.exe bulunamadı" }
+          msix\build-msix.ps1 -Tools $tool.DirectoryName

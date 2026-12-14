@@ -3,16 +3,13 @@
 Yeni sürüm çıkarmak için:
 
 1. Sürüm notunu yazın: `docs/surum-notlari/<sürüm>.md` (ör. `docs/surum-notlari/3.0.3.md`).
-2. Sürüm numarasını dosyalara yazın ve commit'leyin:
+2. Sürüm numarasını dosyalara yazın, commit'leyip main'e gönderin:
    ```powershell
    scripts\set-version.ps1 -Version 3.0.3
    git commit -am "3.0.3" ; git push
    ```
-3. Etiketi gönderin:
-   ```powershell
-   git tag v3.0.3 ; git push origin v3.0.3
-   ```
-   Etiket yerine GitHub → **Actions → Sürüm yayımla → Run workflow** ile sürüm numarası girerek de başlatılabilir.
+
+Bu kadar. main'e gelen commit'te sürüm numarası değiştiyse (`v3.0.3` etiketi henüz yoksa) yayın kendiliğinden başlar, etiket de iş akışı tarafından açılır. Etiket göndermek (`git push origin v3.0.3`) ya da GitHub → **Actions → Sürüm yayımla → Run workflow** ile elle başlatmak da hâlâ çalışır.
 
 İş akışı (`.github/workflows/release.yml`) şunları yapar:
 
@@ -23,6 +20,10 @@ Yeni sürüm çıkarmak için:
 | Microsoft Store'a gönder | `scripts/store-submit.ps1`: canlı gönderimden yeni gönderim açar (açıklama, ekran görüntüleri, fiyat, runFullTrust gerekçesi aynen kalır), eski paketi kaldırıp yenisini yükler ve sertifikasyona yollar. |
 
 Store sertifikasyonu genellikle 1-3 gün sürer. Onaylanınca Store kullanıcılarına güncelleme otomatik gelir.
+
+Store aynı anda tek gönderim kabul eder. Yeni sürüm çıktığında önceki sürüm hâlâ sertifikasyondaysa Store işi hata vermez, gönderimi erteler (iş özetinde uyarı görünür). `.github/workflows/store-sync.yml` ("Store eşitle") 6 saatte bir GitHub'daki son sürümü Store'dakiyle karşılaştırır ve sıra gelince o sürümü gönderir. Aradaki sürümler atlanır; Store'a her zaman en yeni sürüm gider. Store son sürümü reddederse "Store eşitle" hata verir ve GitHub e-postayla bildirir.
+
+Not: GitHub, 60 gün hiç commit almayan depolarda zamanlanmış iş akışlarını durdurur. Yeni sürüm zaten bir commit olduğu için pratikte sorun olmaz; durdurulursa Actions sekmesinden yeniden etkinleştirilir.
 
 Her push ve pull request'te ayrıca `.github/workflows/ci.yml` çalışır: uygulamanın derlendiğini ve MSIX'in Store kurallarına uyduğunu (sürücü yok, `allowElevation` yok, exe `asInvoker`) denetler.
 
@@ -48,6 +49,6 @@ Anahtarın bir bitiş tarihi vardır (Partner Center'da gösterilir). Süresi do
 ## Sorun giderme
 
 - **"Store kimlik bilgileri eksik"**: yukarıdaki gizli değerler eklenmemiş. Ekledikten sonra başarısız çalıştırmada **Re-run failed jobs**.
-- **"sertifikasyonu süren bir gönderim var"**: Store aynı anda tek gönderim kabul eder. Önceki gönderim yayımlanınca (ya da Partner Center'dan iptal edilince) **Re-run failed jobs**.
+- **"… sertifikasyonda; … o bitince otomatik gönderilecek" uyarısı**: hata değil. "Store eşitle" sıra gelince gönderir; beklemek istemezseniz Actions → **Store eşitle → Run workflow**.
 - **CommitFailed**: Store paketi reddetti; hata ayrıntısı iş günlüğündedir. Partner Center'daki taslak gönderim de aynı hatayı gösterir. Düzeltip yeni sürüm etiketleyin ya da işi yeniden çalıştırın (bitmemiş taslak yeniden kullanılır, yeni taslak açılmaz).
-- Yalnızca bağlantıyı denemek için: `pwsh scripts/store-submit.ps1 -DryRun` (ortam değişkenleri tanımlıyken). Hiçbir şeyi değiştirmez.
+- Yalnızca bağlantıyı denemek için: `pwsh scripts/store-submit.ps1 -Status` (ortam değişkenleri tanımlıyken). Store'daki sürümleri yazar, hiçbir şeyi değiştirmez.

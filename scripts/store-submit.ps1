@@ -8,21 +8,46 @@
 #
 # Akış: canlı gönderimden yeni bir gönderim açılır (mağaza açıklaması, fiyat, kısıtlı yetki gerekçesi aynen kopyalanır),
 # eski paketler kaldırılıp yenisi eklenir, gönderim sertifikasyona yollanır. Bitmemiş bir taslak varsa yenisi açılmaz,
-# o taslak kullanılır (önceki çalıştırma yarıda kaldıysa "Re-run" kaldığı yerden devam eder). Sertifikasyonda bekleyen
-# bir gönderim varsa iş durur: Store aynı anda tek gönderim kabul eder.
+# o taslak kullanılır (önceki çalıştırma yarıda kaldıysa "Re-run" kaldığı yerden devam eder).
 #
-#   -DryRun : yalnızca giriş yapar ve uygulamanın gönderim durumunu yazar; hiçbir şey değiştirmez.
+# Store aynı anda tek gönderim kabul eder. Başka bir sürüm sertifikasyondaysa iş hata vermez, "ertelendi" der
+# (store_deferred=true); .github\workflows\store-sync.yml birkaç saatte bir bakar ve sıra gelince gönderir.
+# Bu sürüm zaten Store'daysa (yayında ya da sertifikasyonda) hiçbir şey yapılmaz. Sertifikasyonda reddedilmiş
+# bir gönderim silinip yerine yenisi açılır.
+#
+#   -Status : yalnızca giriş yapar ve Store'daki sürümleri yazar (GitHub'da çıktı olarak da: live, pending,
+#             pending_status, busy); hiçbir şey değiştirmez. -DryRun aynı anlamdadır.
 param(
     [string]$PackagePath,
     [string]$AppId = '9PL0M0W0MP7L',
     [string]$ReleaseNotes,         # isteğe bağlı: mağaza sayfasındaki "Bu sürümdeki yenilikler"
-    [switch]$DryRun,
+    [Alias('DryRun')][switch]$Status,
     [int]$CommitTimeoutMinutes = 30
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw "PowerShell 7 (pwsh) gerekir: Windows PowerShell 5.1 yanıtlardaki Türkçe karakterleri bozabilir." }
-if (-not $DryRun -and -not $PackagePath) { throw "-PackagePath gerekli" }
+if (-not $Status -and -not $PackagePath) { throw "-PackagePath gerekli" }
 if ($PackagePath -and -not (Test-Path $PackagePath)) { throw "Paket yok: $PackagePath" }
+
+function Set-Output([string]$name, [string]$value) {
+    if ($env:GITHUB_OUTPUT) { "$name=$value" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8 }
+}
+
+# Gönderilecek paketin sürümü, paketin içindeki AppxManifest.xml'den okunur.
+$pkgVersion = $null
+if ($PackagePath) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zipFile = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $PackagePath).Path)
+    try {
+        $entry = $zipFile.GetEntry('AppxManifest.xml')
+        if (-not $entry) { throw "Pakette AppxManifest.xml yok: $PackagePath" }
+        $reader = [IO.StreamReader]::new($entry.Open())
+        try { $manifest = [xml]$reader.ReadToEnd() } finally { $reader.Dispose() }
+    }
+    finally { $zipFile.Dispose() }
+    $pkgVersion = [version]$manifest.Package.Identity.Version
+    Write-Host "Paket: $($manifest.Package.Identity.Name) $pkgVersion"
+}
 
 $missing = 'STORE_TENANT_ID', 'STORE_CLIENT_ID', 'STORE_CLIENT_SECRET' | Where-Object { -not [Environment]::GetEnvironmentVariable($_) }
 if ($missing) {
@@ -76,21 +101,57 @@ function Invoke-StoreApi([string]$method, [string]$url, $body) {
     return $text | ConvertFrom-Json
 }
 
+# Bir gönderimdeki paketin sürümü (silinmek üzere işaretlenmiş eski paketler sayılmaz).
+function Get-SubmissionVersion($s) {
+    $v = @($s.applicationPackages) | Where-Object { $_ -and $_.fileStatus -ne 'PendingDelete' -and $_.version } |
+         ForEach-Object { [version]$_.version } | Sort-Object | Select-Object -Last 1
+    if ($v) { return $v }
+    return $null
+}
+
 $app = Invoke-StoreApi Get $api $null
 Write-Host "Uygulama: $($app.primaryName) ($AppId)"
-if ($app.lastPublishedApplicationSubmission) { Write-Host "Canlı gönderim: $($app.lastPublishedApplicationSubmission.id)" }
+$liveVersion = $null
+if ($app.lastPublishedApplicationSubmission) {
+    $live = Invoke-StoreApi Get "$api/submissions/$($app.lastPublishedApplicationSubmission.id)" $null
+    $liveVersion = Get-SubmissionVersion $live
+    Write-Host "Yayındaki gönderim: $($live.id) · sürüm $liveVersion"
+}
 
-$sub = $null
+$draftStates = 'PendingCommit', 'CommitFailed'
+$failedStates = 'PreProcessingFailed', 'CertificationFailed', 'ReleaseFailed', 'PublishFailed', 'Canceled'
+$pending = $null; $pendingVersion = $null; $busy = $false
 if ($app.pendingApplicationSubmission) {
     $pending = Invoke-StoreApi Get "$api/submissions/$($app.pendingApplicationSubmission.id)" $null
-    Write-Host "Bekleyen gönderim: $($pending.id) · durum $($pending.status)"
-    if ($pending.status -ne 'PendingCommit' -and $pending.status -ne 'CommitFailed') {
-        throw ("Store'da sertifikasyonu süren bir gönderim var ($($pending.status)). Store aynı anda tek gönderim kabul eder; " +
-               "o gönderim yayımlanınca ya da Partner Center'dan iptal edilince bu işi 'Re-run failed jobs' ile yeniden çalıştırın.")
-    }
-    $sub = $pending
+    $pendingVersion = Get-SubmissionVersion $pending
+    Write-Host "Bekleyen gönderim: $($pending.id) · sürüm $pendingVersion · durum $($pending.status)"
+    $busy = $pending.status -notin $draftStates -and $pending.status -notin $failedStates
 }
-if ($DryRun) { Write-Host "Deneme: giriş başarılı, hiçbir şey değiştirilmedi."; return }
+Set-Output live "$liveVersion"
+Set-Output pending "$pendingVersion"
+Set-Output pending_status "$($pending.status)"
+Set-Output busy ($busy.ToString().ToLower())
+if ($Status) { Write-Host "Yalnızca durum: hiçbir şey değiştirilmedi."; return }
+
+Set-Output store_deferred 'false'
+if ($liveVersion -and $liveVersion -ge $pkgVersion) {
+    Write-Host "Store'da zaten $liveVersion yayında; $pkgVersion gönderilmedi."
+    return
+}
+if ($busy) {
+    if ($pendingVersion -eq $pkgVersion) { Write-Host "$pkgVersion zaten Store sertifikasyonunda ($($pending.status)); yapılacak bir şey yok."; return }
+    Set-Output store_deferred 'true'
+    Write-Host ("::warning::Store'da $pendingVersion sertifikasyonda ($($pending.status)); Store aynı anda tek gönderim kabul eder. " +
+                "$pkgVersion o bitince 'Store eşitle' iş akışıyla otomatik gönderilecek.")
+    return
+}
+
+$sub = $null
+if ($pending -and $pending.status -in $failedStates) {
+    Write-Host "::warning::Önceki gönderim $($pending.id) ($pendingVersion) Store'da tamamlanamadı ($($pending.status)); silinip yerine yenisi açılıyor."
+    Invoke-StoreApi Delete "$api/submissions/$($pending.id)" $null | Out-Null
+}
+elseif ($pending) { $sub = $pending }
 
 if (-not $sub) {
     $sub = Invoke-StoreApi Post "$api/submissions" $null

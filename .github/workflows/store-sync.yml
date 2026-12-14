@@ -1,0 +1,68 @@
+# Store eşitleme: GitHub'daki son sürüm Microsoft Store'a ulaşmadıysa gönderir.
+# Store aynı anda tek gönderim kabul eder; yeni sürüm çıktığında önceki sürüm hâlâ sertifikasyondaysa
+# "Sürüm yayımla" iş akışı Store gönderimini erteler. Bu iş akışı 6 saatte bir bakar ve sıra gelince
+# o sürümü "Sürüm yayımla"yı yalnızca Store için yeniden başlatarak gönderir.
+# Store son sürümü reddettiyse iş hata verir (GitHub e-postayla bildirir); aynı paket tekrar tekrar gönderilmez.
+name: Store eşitle
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: store-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Son sürüm Store'da mı?
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Store durumu
+        id: store
+        shell: pwsh
+        env:
+          STORE_TENANT_ID: ${{ secrets.STORE_TENANT_ID }}
+          STORE_CLIENT_ID: ${{ secrets.STORE_CLIENT_ID }}
+          STORE_CLIENT_SECRET: ${{ secrets.STORE_CLIENT_SECRET }}
+        run: scripts/store-submit.ps1 -Status
+
+      - name: Gerekirse gönder
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LIVE: ${{ steps.store.outputs.live }}
+          PENDING: ${{ steps.store.outputs.pending }}
+          PENDING_STATUS: ${{ steps.store.outputs.pending_status }}
+          BUSY: ${{ steps.store.outputs.busy }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq .tag_name
+          if ($LASTEXITCODE -ne 0 -or -not $tag) { Write-Host "GitHub'da sürüm yok."; return }
+          $v = $tag.TrimStart('v')
+          $want = [version]"$v.0"
+          Write-Host "GitHub son sürüm: $v · Store yayında: '$env:LIVE' · bekleyen: '$env:PENDING' ($env:PENDING_STATUS)"
+
+          if ($env:LIVE -and [version]$env:LIVE -ge $want) { Write-Host "Store güncel."; return }
+          if ($env:PENDING -and [version]$env:PENDING -eq $want) {
+            if ($env:BUSY -eq 'true') { Write-Host "$v Store sertifikasyonunda ($env:PENDING_STATUS)."; return }
+            if ($env:PENDING_STATUS -notin 'PendingCommit', 'CommitFailed') {
+              Write-Host "::error::Store $v sürümünü kabul etmedi ($env:PENDING_STATUS). Ayrıntı Partner Center'da; sorunu giderip yeni sürüm çıkarın."
+              exit 1
+            }
+          }
+          if ($env:BUSY -eq 'true') { Write-Host "Store'da $env:PENDING sertifikasyonda; $v sırada bekliyor."; return }
+
+          $running = gh run list --workflow release.yml --limit 20 --json status --jq '[.[] | select(.status != "completed")] | length'
+          if ([int]$running -gt 0) { Write-Host "'Sürüm yayımla' şu an çalışıyor; sonraki denetimde bakılacak."; return }
+
+          Write-Host "$v Store'a gönderiliyor ('Sürüm yayımla', yalnızca Store)."
+          gh workflow run release.yml --ref $tag -f version=$v -f store_only=true
+          if ($LASTEXITCODE -ne 0) { throw "İş akışı başlatılamadı" }

@@ -42,19 +42,35 @@ $headers = @{ Authorization = "Bearer $token" }
 # JSON metin olarak alınır ve tarihler metin olarak bırakılır: gönderim olduğu gibi geri yazılacak.
 $dateKind = (Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')
 function Invoke-StoreApi([string]$method, [string]$url, $body) {
-    $p = @{ Method = $method; Uri = $url; Headers = $headers; UseBasicParsing = $true }
-    # API gövdesiz POST'u da (gönderim aç, commit) yalnızca JSON içerik türüyle kabul eder ("Only JSON content is accepted").
-    if ($method -ne 'Get') {
-        $json = if ($null -ne $body) { $body | ConvertTo-Json -Depth 100 } else { '{}' }
-        $p.ContentType = 'application/json; charset=utf-8'
-        $p.Body = [Text.Encoding]::UTF8.GetBytes($json)
+    # Gövdesiz POST (gönderim aç, commit): API JSON içerik türü ister ("Only JSON content is accepted") ama gövde boş
+    # olmalıdır; "{}" gönderilirse onu boş bir gönderim sanıyor ("The size of Listings must be 1 or more").
+    # Invoke-WebRequest boş gövdeye içerik türü koymadığı için bu istekler HttpClient ile gönderilir.
+    if ($method -ne 'Get' -and $null -eq $body) {
+        $client = [Net.Http.HttpClient]::new()
+        try {
+            $client.Timeout = [TimeSpan]::FromMinutes(5)
+            $client.DefaultRequestHeaders.Authorization = [Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $token)
+            $req = [Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::new($method.ToUpper()), [Uri]$url)
+            $req.Content = [Net.Http.StringContent]::new('', [Text.Encoding]::UTF8, 'application/json')
+            $resp = $client.SendAsync($req).GetAwaiter().GetResult()
+            $text = $resp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+            if (-not $resp.IsSuccessStatusCode) { throw "Store API $method $url başarısız: $([int]$resp.StatusCode) $($resp.ReasonPhrase) $text" }
+        }
+        finally { $client.Dispose() }
     }
-    try { $r = Invoke-WebRequest @p }
-    catch {
-        $detail = $_.ErrorDetails.Message
-        throw "Store API $method $url başarısız: $($_.Exception.Message) $detail"
+    else {
+        $p = @{ Method = $method; Uri = $url; Headers = $headers; UseBasicParsing = $true }
+        if ($null -ne $body) {
+            $p.ContentType = 'application/json; charset=utf-8'
+            $p.Body = [Text.Encoding]::UTF8.GetBytes(($body | ConvertTo-Json -Depth 100))
+        }
+        try { $r = Invoke-WebRequest @p }
+        catch {
+            $detail = $_.ErrorDetails.Message
+            throw "Store API $method $url başarısız: $($_.Exception.Message) $detail"
+        }
+        $text = [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray())
     }
-    $text = [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray())
     if (-not $text) { return $null }
     if ($dateKind) { return $text | ConvertFrom-Json -DateKind String }
     return $text | ConvertFrom-Json

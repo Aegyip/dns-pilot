@@ -43,9 +43,11 @@ $headers = @{ Authorization = "Bearer $token" }
 $dateKind = (Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')
 function Invoke-StoreApi([string]$method, [string]$url, $body) {
     $p = @{ Method = $method; Uri = $url; Headers = $headers; UseBasicParsing = $true }
-    if ($null -ne $body) {
+    # API gövdesiz POST'u da (gönderim aç, commit) yalnızca JSON içerik türüyle kabul eder ("Only JSON content is accepted").
+    if ($method -ne 'Get') {
+        $json = if ($null -ne $body) { $body | ConvertTo-Json -Depth 100 } else { '{}' }
         $p.ContentType = 'application/json; charset=utf-8'
-        $p.Body = [Text.Encoding]::UTF8.GetBytes(($body | ConvertTo-Json -Depth 100))
+        $p.Body = [Text.Encoding]::UTF8.GetBytes($json)
     }
     try { $r = Invoke-WebRequest @p }
     catch {

@@ -115,7 +115,9 @@ jobs:
             echo "\`DNSPilot-Setup-$V.exe\` SHA-256: \`$sha\`"
           } > body.md
           if gh release view "v$V" >/dev/null 2>&1; then
+            # Aynı sürüm yeniden çalıştırıldı: kurucu yenilenir, not (SHA-256) da onunla birlikte güncellenir.
             gh release upload "v$V" "$setup" --clobber
+            gh release edit "v$V" --notes-file body.md
           else
             gh release create "v$V" "$setup" --title "DNS Pilot $V" --notes-file body.md --target "$GITHUB_SHA"
           fi
